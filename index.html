@@ -1,0 +1,959 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>מערכת ניהול אירועים - בית ספרית (Realtime DB)</title>
+    
+    <!-- פונטים -->
+    <link href="https://fonts.googleapis.com/css2?family=Assistant:wght@300;400;600;700&display=swap" rel="stylesheet">
+    
+    <!-- ספריות Firebase (Compat Version) -->
+    <!-- חשוב: מחליפים את firestore ב-database -->
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+    
+    <!-- SheetJS לאקסל -->
+    <script src="https://cdn.sheetjs.com/xlsx-0.19.3/package/dist/xlsx.full.min.js"></script>
+    
+    <!-- html2pdf ליצירת PDF עם עברית תקינה -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js"></script>
+
+    <style>
+        :root {
+            --primary: #00bcd4; /* טורקיז */
+            --primary-dark: #0097a7;
+            --secondary: #2196f3; /* כחול */
+            --bg-body: #f0f4f8;
+            --bg-card: #ffffff;
+            --text-main: #2c3e50;
+            --text-secondary: #7f8c8d;
+            --border-radius: 12px;
+            --shadow: 0 4px 6px rgba(0,0,0,0.05);
+            --danger: #ff5252;
+            --header-gradient: linear-gradient(135deg, #2196f3 0%, #00bcd4 100%);
+        }
+
+        body.dark-mode {
+            --bg-body: #1a1a2e;
+            --bg-card: #16213e;
+            --text-main: #e0e0e0;
+            --text-secondary: #a0a0a0;
+            --shadow: 0 4px 6px rgba(0,0,0,0.3);
+        }
+
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        
+        body {
+            font-family: 'Assistant', sans-serif;
+            background-color: var(--bg-body);
+            color: var(--text-main);
+            transition: background-color 0.3s, color 0.3s;
+            overflow-x: hidden;
+        }
+
+        /* מסך פתיחה */
+        #splash-screen {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: var(--header-gradient);
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+            z-index: 9999;
+            color: white;
+            transition: opacity 0.5s ease-out;
+        }
+
+        .logo-bounce {
+            font-size: 5rem;
+            animation: bounce 2s infinite;
+        }
+
+        @keyframes bounce {
+            0%, 20%, 50%, 80%, 100% {transform: translateY(0);}
+            40% {transform: translateY(-30px);}
+            60% {transform: translateY(-15px);}
+        }
+
+        /* תפריט עליון */
+        nav {
+            background: var(--header-gradient);
+            padding: 1rem 2rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            color: white;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+            position: sticky;
+            top: 0;
+            z-index: 100;
+        }
+
+        .nav-items {
+            display: flex;
+            gap: 1.5rem;
+            align-items: center;
+        }
+
+        .nav-btn {
+            background: rgba(255,255,255,0.15);
+            border: none;
+            color: white;
+            padding: 0.5rem 1.2rem;
+            border-radius: 20px;
+            cursor: pointer;
+            font-family: inherit;
+            font-weight: 600;
+            transition: all 0.2s;
+        }
+
+        .nav-btn:hover, .nav-btn.active {
+            background: rgba(255,255,255,0.3);
+            transform: translateY(-2px);
+        }
+
+        .time-display {
+            font-size: 0.9rem;
+            text-align: left;
+            line-height: 1.2;
+        }
+
+        /* תוכן ראשי */
+        main {
+            max-width: 1200px;
+            margin: 2rem auto;
+            padding: 0 1rem;
+            min-height: 80vh;
+        }
+
+        .section {
+            display: none;
+            animation: fadeIn 0.4s;
+        }
+
+        .section.active { display: block; }
+
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* חיפוש */
+        .search-container {
+            position: relative;
+            margin-bottom: 2rem;
+        }
+
+        .search-input {
+            width: 100%;
+            padding: 1rem 1.5rem;
+            font-size: 1.2rem;
+            border: none;
+            border-radius: 50px;
+            box-shadow: var(--shadow);
+            background: var(--bg-card);
+            color: var(--text-main);
+            font-family: inherit;
+        }
+
+        .search-input:focus {
+            outline: 2px solid var(--primary);
+        }
+
+        .suggestions {
+            position: absolute;
+            top: 100%;
+            width: 100%;
+            background: var(--bg-card);
+            border-radius: 0 0 12px 12px;
+            box-shadow: var(--shadow);
+            z-index: 10;
+            max-height: 200px;
+            overflow-y: auto;
+        }
+
+        .suggestion-item {
+            padding: 0.8rem 1.5rem;
+            cursor: pointer;
+            border-bottom: 1px solid rgba(0,0,0,0.05);
+        }
+
+        .suggestion-item:hover {
+            background: rgba(0, 188, 212, 0.1);
+        }
+
+        /* גריד תלמידים */
+        .students-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+            gap: 1.5rem;
+        }
+
+        .student-card {
+            background: var(--bg-card);
+            padding: 1.5rem;
+            border-radius: var(--border-radius);
+            box-shadow: var(--shadow);
+            border-top: 4px solid var(--primary);
+            display: flex;
+            flex-direction: column;
+            gap: 0.8rem;
+            transition: transform 0.2s;
+        }
+
+        .student-card:hover {
+            transform: translateY(-5px);
+        }
+
+        .student-name {
+            font-size: 1.4rem;
+            font-weight: 700;
+        }
+
+        .incident-badge {
+            align-self: flex-start;
+            background: #e3f2fd;
+            color: #1565c0;
+            padding: 0.2rem 0.8rem;
+            border-radius: 12px;
+            font-size: 0.9rem;
+            font-weight: 600;
+        }
+        
+        .incident-badge.warning { background: #ffebee; color: #c62828; }
+
+        .btn-print {
+            margin-top: auto;
+            background: var(--primary);
+            color: white;
+            border: none;
+            padding: 0.8rem;
+            border-radius: 8px;
+            cursor: pointer;
+            font-weight: 600;
+            transition: background 0.2s;
+        }
+
+        .btn-print:hover { background: var(--primary-dark); }
+
+        /* טבלאות */
+        .table-container {
+            background: var(--bg-card);
+            border-radius: var(--border-radius);
+            padding: 1.5rem;
+            box-shadow: var(--shadow);
+            overflow-x: auto;
+        }
+
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+
+        th, td {
+            padding: 1rem;
+            text-align: right;
+            border-bottom: 1px solid rgba(0,0,0,0.1);
+        }
+
+        th { color: var(--primary); }
+
+        /* אזור גרירה לאקסל */
+        .excel-guide {
+            background: #e3f2fd;
+            border: 1px solid #90caf9;
+            border-radius: 8px;
+            padding: 1.5rem;
+            margin-bottom: 2rem;
+            color: #1565c0;
+        }
+
+        .excel-structure-preview {
+            display: flex;
+            gap: 10px;
+            margin-top: 10px;
+            overflow-x: auto;
+        }
+        
+        .excel-col {
+            background: white;
+            padding: 10px;
+            border: 1px solid #bdc3c7;
+            border-radius: 6px;
+            min-width: 100px;
+            text-align: center;
+        }
+
+        .drop-zone {
+            border: 3px dashed var(--primary);
+            border-radius: var(--border-radius);
+            padding: 3rem;
+            text-align: center;
+            background: rgba(0, 188, 212, 0.05);
+            cursor: pointer;
+            transition: background 0.3s;
+        }
+        
+        .drop-zone:hover { background: rgba(0, 188, 212, 0.1); }
+
+        /* מודאלים */
+        .modal-overlay {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            background: rgba(0,0,0,0.5);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            z-index: 1000;
+            opacity: 0;
+            pointer-events: none;
+            transition: opacity 0.3s;
+        }
+
+        .modal-overlay.open {
+            opacity: 1;
+            pointer-events: all;
+        }
+
+        .modal-card {
+            background: var(--bg-card);
+            padding: 2rem;
+            border-radius: var(--border-radius);
+            width: 90%;
+            max-width: 500px;
+            text-align: center;
+            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
+        }
+
+        .modal-actions {
+            display: flex;
+            justify-content: center;
+            gap: 1rem;
+            margin-top: 2rem;
+        }
+
+        .btn-confirm { background: var(--primary); color: white; border: none; padding: 0.8rem 2rem; border-radius: 8px; cursor: pointer; }
+        .btn-cancel { background: #95a5a6; color: white; border: none; padding: 0.8rem 2rem; border-radius: 8px; cursor: pointer; }
+        .btn-danger { background: var(--danger); color: white; border: none; padding: 0.8rem 2rem; border-radius: 8px; cursor: pointer; }
+
+        /* אלמנט נסתר ליצירת PDF */
+        #pdf-template {
+            position: absolute;
+            left: -9999px;
+            top: 0;
+            width: 210mm; /* A4 width */
+            padding: 20mm;
+            background: white;
+            color: black;
+            direction: rtl;
+            font-family: 'Assistant', sans-serif;
+        }
+
+        .pdf-header { text-align: center; border-bottom: 2px solid #2196f3; padding-bottom: 10px; margin-bottom: 30px; }
+        .pdf-title { font-size: 24px; font-weight: bold; color: #2196f3; }
+        .pdf-content { font-size: 16px; line-height: 1.8; }
+        .pdf-footer { margin-top: 50px; display: flex; justify-content: space-between; }
+        .signature-line { border-top: 1px solid black; width: 150px; text-align: center; padding-top: 5px; }
+
+        /* טוסט הודעות */
+        .toast {
+            position: fixed;
+            bottom: 20px;
+            left: 50%;
+            transform: translateX(-50%) translateY(100px);
+            background: #333;
+            color: white;
+            padding: 12px 24px;
+            border-radius: 50px;
+            z-index: 2000;
+            transition: transform 0.3s;
+        }
+        .toast.show { transform: translateX(-50%) translateY(0); }
+
+        /* מסננים לדוחות */
+        .filters {
+            display: flex;
+            gap: 1rem;
+            margin-bottom: 1rem;
+            flex-wrap: wrap;
+        }
+        .filter-input {
+            padding: 0.5rem;
+            border: 1px solid #ddd;
+            border-radius: 6px;
+        }
+    </style>
+</head>
+<body>
+
+    <!-- מסך פתיחה -->
+    <div id="splash-screen">
+        <div class="logo-bounce">🎓</div>
+        <h1>מערכת ניהול משמעת</h1>
+        <p>טוען נתונים...</p>
+    </div>
+
+    <!-- תפריט -->
+    <nav>
+        <div style="display: flex; align-items: center; gap: 10px;">
+            <span style="font-size: 1.5rem;">🏫</span>
+            <span style="font-weight: bold; font-size: 1.2rem;">ניהול תלמידים</span>
+        </div>
+        
+        <div class="nav-items">
+            <button class="nav-btn active" onclick="showSection('home')">בית</button>
+            <button class="nav-btn" onclick="showSection('reports')">דוחות</button>
+            <button class="nav-btn" onclick="showSection('excel')">ייבוא אקסל</button>
+        </div>
+
+        <div style="display: flex; align-items: center; gap: 15px;">
+            <div class="time-display" id="time-display">
+                <!-- זמן דינמי -->
+            </div>
+            <button class="nav-btn" onclick="toggleDarkMode()">🌙</button>
+        </div>
+    </nav>
+
+    <main>
+        <!-- מסך הבית -->
+        <section id="home-section" class="section active">
+            <div class="search-container">
+                <input type="text" id="main-search" class="search-input" placeholder="חפש תלמיד לפי שם או כיתה..." oninput="handleSearch(this.value)">
+                <div id="search-suggestions" class="suggestions"></div>
+            </div>
+
+            <h2 style="margin-bottom: 1rem; color: var(--primary-dark);">רשימת תלמידים</h2>
+            <div id="students-grid" class="students-grid">
+                <!-- כרטיסי תלמידים יטענו לכאן -->
+            </div>
+        </section>
+
+        <!-- מסך דוחות -->
+        <section id="reports-section" class="section">
+            <h2 style="margin-bottom: 1rem; color: var(--primary-dark);">היסטוריית אירועים</h2>
+            
+            <div class="filters">
+                <input type="text" id="filter-name" class="filter-input" placeholder="שם תלמיד" oninput="renderReportsTable()">
+                <select id="filter-class" class="filter-input" onchange="renderReportsTable()">
+                    <option value="">כל הכיתות</option>
+                    <!-- כיתות יטענו דינמית -->
+                </select>
+                <input type="date" id="filter-date" class="filter-input" onchange="renderReportsTable()">
+            </div>
+
+            <div class="table-container">
+                <table id="reports-table">
+                    <thead>
+                        <tr>
+                            <th>תאריך ושעה</th>
+                            <th>שם התלמיד</th>
+                            <th>כיתה</th>
+                            <th>סוג אירוע</th>
+                            <th>מספר מקרים</th>
+                            <th>פעולות</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <!-- שורות יטענו כאן -->
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- מסך אקסל -->
+        <section id="excel-section" class="section">
+            <h2 style="margin-bottom: 1rem;">ייבוא תלמידים מקובץ Excel</h2>
+            
+            <div class="excel-guide">
+                <h3 style="margin-bottom: 10px;">📌 הנחיות להעלאת קובץ:</h3>
+                <p><strong>המלצה:</strong> השתמשו בשורה הראשונה בקובץ עבור כותרות (למשל: שם פרטי, משפחה וכו'). המערכת <strong>מדלגת אוטומטית</strong> על השורה הראשונה כדי לא להכניס כותרות לרשימת התלמידים.</p>
+                <p style="margin-top: 10px;">המערכת תקרא את העמודות לפי הסדר הבא (משמאל לימין או ימין לשמאל, לפי העמודות A, B, C, D):</p>
+                
+                <div class="excel-structure-preview">
+                    <div class="excel-col">
+                        <strong>A</strong><br>
+                        שם פרטי
+                    </div>
+                    <div class="excel-col">
+                        <strong>B</strong><br>
+                        שם משפחה
+                    </div>
+                    <div class="excel-col">
+                        <strong>C</strong><br>
+                        כיתה
+                    </div>
+                    <div class="excel-col">
+                        <strong>D</strong><br>
+                        ת"ז (רשות)
+                    </div>
+                </div>
+            </div>
+            
+            <div class="drop-zone" onclick="document.getElementById('excel-file').click()">
+                <div style="font-size: 3rem; color: var(--primary);">📂</div>
+                <h3>לחץ לבחירת קובץ או גרור לכאן</h3>
+                <input type="file" id="excel-file" hidden accept=".xlsx, .xls" onchange="handleExcelUpload(this)">
+            </div>
+        </section>
+    </main>
+
+    <!-- מודאל רגיל -->
+    <div id="print-modal" class="modal-overlay">
+        <div class="modal-card">
+            <div style="font-size: 3rem; margin-bottom: 1rem;">🖨️</div>
+            <h3>הדפסת פתק להורים</h3>
+            <p id="print-modal-text">האם להדפיס פתק דיווח עבור התלמיד?</p>
+            <div class="modal-actions">
+                <button class="btn-confirm" onclick="confirmPrint()">אשר והדפס</button>
+                <button class="btn-cancel" onclick="closeModals()">ביטול</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- מודאל השעיה -->
+    <div id="suspension-modal" class="modal-overlay">
+        <div class="modal-card">
+            <div style="font-size: 3rem; margin-bottom: 1rem;">⚠️</div>
+            <h3 style="color: var(--danger);">התראה: אירוע שלישי!</h3>
+            <p>לתלמיד זה נרשמו כבר 2 מקרים קודמים.<br>האם להוציא <strong>מכתב השעיה</strong> ולאפס את הספירה?</p>
+            <div class="modal-actions">
+                <button class="btn-danger" onclick="confirmSuspension()">השעה תלמיד</button>
+                <button class="btn-cancel" onclick="closeModals()">ביטול</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- טוסט -->
+    <div id="toast" class="toast">הודעה מערכת</div>
+
+    <!-- תבנית PDF נסתרת -->
+    <div id="pdf-template">
+        <div class="pdf-header">
+            <div class="pdf-title" id="pdf-header-title">דיווח להורים</div>
+            <div>בית ספר "עתיד"</div>
+        </div>
+        <div class="pdf-content">
+            <p><strong>תאריך:</strong> <span id="pdf-date"></span></p>
+            <p><strong>לכבוד הורי התלמיד/ה:</strong> <span id="pdf-name"></span></p>
+            <p><strong>כיתה:</strong> <span id="pdf-class"></span></p>
+            <br>
+            <p id="pdf-body-text">תוכן המכתב...</p>
+            <br>
+            <p><strong>מספר אירוע:</strong> <span id="pdf-count"></span></p>
+        </div>
+        <div class="pdf-footer">
+            <div class="signature-line">חתימת המנהל/ת</div>
+            <div class="signature-line">חתימת ההורים</div>
+        </div>
+    </div>
+
+    <script>
+        // --- קונפיגורציה ---
+        const firebaseConfig = {
+          apiKey: "AIzaSyAN5waNIHYRkNBRDsRSvqA7JvEn8xUaRw0",
+          authDomain: "talking-about-f63b0.firebaseapp.com",
+          databaseURL: "https://talking-about-f63b0-default-rtdb.europe-west1.firebasedatabase.app", // Realtime DB URL
+          projectId: "talking-about-f63b0",
+          storageBucket: "talking-about-f63b0.firebasestorage.app",
+          messagingSenderId: "267825911648",
+          appId: "1:267825911648:web:551b4be669126733ee7005",
+          measurementId: "G-BBGLNGKMWD"
+        };
+
+        // --- אתחול המערכת ---
+        let db, auth;
+        let studentsData = []; // מערך נתונים של תלמידים
+        let reportsData = []; // מערך נתונים של אירועים
+        let currentStudentForAction = null;
+
+        // פונקציה ליצירת מפתח ייחודי ב-Realtime DB (במקום doc())
+        function generateUniqueKey() {
+            return firebase.database().ref().push().key;
+        }
+
+        function initApp() {
+            try {
+                // אתחול Firebase
+                firebase.initializeApp(firebaseConfig);
+                auth = firebase.auth();
+                db = firebase.database(); // שינוי ל-Realtime Database
+
+                // התחברות אנונימית לצורך שימוש ב-DB
+                auth.signInAnonymously().catch(err => console.error("Auth Error", err));
+
+                // טעינת נתונים באמצעות RTDB
+                loadStudents();
+                loadReports();
+                
+                // הסרת מסך פתיחה
+                setTimeout(() => {
+                    document.getElementById('splash-screen').style.opacity = '0';
+                    setTimeout(() => document.getElementById('splash-screen').style.display = 'none', 500);
+                }, 1500);
+
+                // שעון
+                updateTime();
+                setInterval(updateTime, 1000);
+
+                // טעינת הגדרת משתמש למצב לילה
+                if(localStorage.getItem('darkMode') === 'true') {
+                    document.body.classList.add('dark-mode');
+                }
+
+            } catch (e) {
+                console.error("Init Error:", e);
+                alert("שגיאה באתחול Firebase. בדוק את הקונסול.");
+            }
+        }
+
+        // --- ניהול זמן ותאריך עברי ---
+        function updateTime() {
+            const now = new Date();
+            
+            // שעה
+            const timeStr = now.toLocaleTimeString('he-IL', { hour: '2-digit', minute: '2-digit' });
+            
+            // תאריך עברי אמיתי באמצעות Intl
+            const hebrewDate = new Intl.DateTimeFormat('he-IL', {
+                calendar: 'hebrew',
+                day: 'numeric',
+                month: 'long',
+                year: 'numeric'
+            }).format(now);
+
+            // יום בשבוע
+            const dayName = new Intl.DateTimeFormat('he-IL', { weekday: 'long' }).format(now);
+
+            document.getElementById('time-display').innerHTML = `
+                <div style="font-weight:bold; font-size:1.1rem;">${timeStr}</div>
+                <div>${dayName}, ${hebrewDate}</div>
+            `;
+        }
+
+        // --- לוגיקת ליבה - RTDB ---
+        
+        // טעינת תלמידים מ-RTDB
+        function loadStudents() {
+            db.ref('students').on('value', snapshot => {
+                studentsData = [];
+                snapshot.forEach(childSnapshot => {
+                    // RTDB שומר את המפתח כ-id
+                    studentsData.push({ id: childSnapshot.key, ...childSnapshot.val() });
+                });
+                renderStudents(studentsData);
+                updateClassFilter();
+            });
+        }
+
+        // טעינת דוחות מ-RTDB
+        function loadReports() {
+            db.ref('reports').on('value', snapshot => {
+                reportsData = [];
+                snapshot.forEach(childSnapshot => {
+                    reportsData.push({ id: childSnapshot.key, ...childSnapshot.val() });
+                });
+                // Realtime DB לא ממיין אוטומטית, נמיין ידנית
+                reportsData.sort((a, b) => new Date(b.timestamp) - new Date(a.timestamp));
+                renderReportsTable();
+            });
+        }
+
+        // רינדור תלמידים
+        function renderStudents(list) {
+            const grid = document.getElementById('students-grid');
+            grid.innerHTML = '';
+            
+            list.forEach(student => {
+                const count = student.incidentCount || 0;
+                const card = document.createElement('div');
+                card.className = 'student-card';
+                card.innerHTML = `
+                    <div class="incident-badge ${count >= 2 ? 'warning' : ''}">
+                        ${count} אירועים
+                    </div>
+                    <div class="student-name">${student.firstName} ${student.lastName}</div>
+                    <div style="color: var(--text-secondary);">כיתה: ${student.class}</div>
+                    ${student.idNum ? `<div style="font-size:0.9rem; color:#aaa;">ת"ז: ${student.idNum}</div>` : ''}
+                    <button class="btn-print" onclick="handlePrintClick('${student.id}')">🖨️ הדפס פתק</button>
+                `;
+                grid.appendChild(card);
+            });
+        }
+
+        // חיפוש
+        function handleSearch(query) {
+            const lowerQ = query.toLowerCase();
+            const filtered = studentsData.filter(s => 
+                s.firstName.includes(query) || 
+                s.lastName.includes(query) || 
+                s.class.includes(query)
+            );
+            
+            // הצגת הצעות
+            const suggestionsBox = document.getElementById('search-suggestions');
+            suggestionsBox.innerHTML = '';
+            if(query.length > 0) {
+                filtered.slice(0, 5).forEach(s => {
+                    const div = document.createElement('div');
+                    div.className = 'suggestion-item';
+                    div.innerText = `${s.firstName} ${s.lastName} (${s.class})`;
+                    div.onclick = () => {
+                        document.getElementById('main-search').value = `${s.firstName} ${s.lastName}`;
+                        renderStudents([s]);
+                        suggestionsBox.innerHTML = '';
+                    };
+                    suggestionsBox.appendChild(div);
+                });
+            }
+            
+            renderStudents(filtered);
+        }
+
+        // --- טיפול באירועים (הדפסה והשעיה) ---
+
+        function handlePrintClick(studentId) {
+            currentStudentForAction = studentsData.find(s => s.id === studentId);
+            const count = currentStudentForAction.incidentCount || 0;
+
+            // אם לתלמיד יש 2 אירועים, האירוע הנוכחי יהיה ה-3
+            if (count >= 2) {
+                // זה יהיה האירוע השלישי -> השעיה
+                document.getElementById('suspension-modal').classList.add('open');
+            } else {
+                // אירוע רגיל
+                document.getElementById('print-modal').classList.add('open');
+            }
+        }
+
+        function closeModals() {
+            document.querySelectorAll('.modal-overlay').forEach(m => m.classList.remove('open'));
+            currentStudentForAction = null;
+        }
+
+        async function confirmPrint() {
+            if (!currentStudentForAction) return;
+
+            const newCount = (currentStudentForAction.incidentCount || 0) + 1;
+            
+            // עדכון בסיס נתונים (RTDB)
+            await updateStudentAndReport(newCount, 'אלימות פיזית', false);
+            
+            // יצירת PDF
+            generatePDF(currentStudentForAction, newCount, false);
+            
+            showToast('הפתק הודפס והאירוע נרשם');
+            closeModals();
+        }
+
+        async function confirmSuspension() {
+            if (!currentStudentForAction) return;
+
+            // איפוס ספירה
+            const newCount = 0; // מתאפס לאחר השעיה
+            
+            // עדכון בסיס נתונים (RTDB)
+            await updateStudentAndReport(newCount, 'השעיה (אירוע שלישי)', true);
+            
+            // יצירת PDF
+            generatePDF(currentStudentForAction, 3, true);
+            
+            showToast('מכתב השעיה הודפס והספירה אופסה');
+            closeModals();
+        }
+
+        async function updateStudentAndReport(newCount, type, isSuspension) {
+            const studentId = currentStudentForAction.id;
+            const updates = {};
+            const reportKey = generateUniqueKey();
+
+            // עדכון התלמיד
+            updates[`students/${studentId}/incidentCount`] = newCount;
+
+            // יצירת דוח
+            updates[`reports/${reportKey}`] = {
+                studentId: studentId,
+                studentName: `${currentStudentForAction.firstName} ${currentStudentForAction.lastName}`,
+                class: currentStudentForAction.class,
+                type: type,
+                countAtTime: isSuspension ? 3 : newCount,
+                timestamp: new Date().toISOString(),
+                isSuspension: isSuspension
+            };
+
+            // ביצוע כל העדכונים בבת אחת
+            return db.ref().update(updates)
+                .catch(error => {
+                    console.error("RTDB Batch Update Failed:", error);
+                    showToast('שגיאה בשמירת נתונים ב-DB. בדוק הרשאות.', 'error');
+                });
+        }
+
+        // --- יצירת PDF עם עברית תקינה ---
+        function generatePDF(student, count, isSuspension) {
+            const template = document.getElementById('pdf-template');
+            const now = new Date();
+            
+            // מילוי הנתונים ב-HTML הנסתר
+            document.getElementById('pdf-header-title').innerText = isSuspension ? 'הודעה על השעיית תלמיד' : 'דיווח משמעת - מכתב להורים';
+            document.getElementById('pdf-header-title').style.color = isSuspension ? '#ff5252' : '#2196f3';
+            
+            document.getElementById('pdf-date').innerText = now.toLocaleDateString('he-IL');
+            document.getElementById('pdf-name').innerText = `${student.firstName} ${student.lastName}`;
+            document.getElementById('pdf-class').innerText = student.class;
+            document.getElementById('pdf-count').innerText = count;
+
+            const reason = isSuspension 
+                ? "הרינו להודיעכם כי עקב הצטברות של 3 אירועי אלימות, בנכם/בתכם מושעה/ית מלימודים למשך יום אחד. עם חזרתו/ה ללימודים, הספירה תתאפס."
+                : "הרינו ליידע אתכם כי בנכם/בתכם היה מעורב/ת היום באירוע של הרמת ידיים (אלימות פיזית). אנו רואים בחומרה התנהגות זו.";
+            
+            document.getElementById('pdf-body-text').innerText = reason;
+
+            // הגדרות html2pdf
+            const opt = {
+                margin: 10,
+                filename: `${student.firstName}_${student.lastName}_${isSuspension ? 'השעיה' : 'אירוע'}.pdf`,
+                image: { type: 'jpeg', quality: 0.98 },
+                html2canvas: { scale: 2 },
+                jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+            };
+
+            // יצירה
+            html2pdf().set(opt).from(template).save();
+        }
+
+        // --- אקסל - RTDB ---
+        function handleExcelUpload(input) {
+            const file = input.files[0];
+            if(!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const data = new Uint8Array(e.target.result);
+                const workbook = XLSX.read(data, {type: 'array'});
+                const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+                const jsonData = XLSX.utils.sheet_to_json(firstSheet, {header: 1});
+                
+                // מדלגים על שורה 0 (כותרות) ותמיד לוקחים לפי אינדקס קבוע
+                
+                const updates = {};
+                let count = 0;
+
+                // מתחילים מ-i=1 (מדלגים על השורה הראשונה שהיא כותרת)
+                for(let i=1; i<jsonData.length; i++) {
+                    const row = jsonData[i];
+                    
+                    // בודקים אם יש שם פרטי לפחות, אחרת מדלגים
+                    if(!row[0]) continue; 
+
+                    const studentKey = generateUniqueKey();
+                    updates[`students/${studentKey}`] = {
+                        firstName: row[0], // עמודה A
+                        lastName: row[1] || '', // עמודה B
+                        class: row[2] || '', // עמודה C
+                        idNum: row[3] || '', // עמודה D
+                        incidentCount: 0,
+                        searchTerms: [row[0], row[1], row[2]] 
+                    };
+                    count++;
+                }
+
+                db.ref().update(updates).then(() => {
+                    showToast(`${count} תלמידים יובאו בהצלחה!`);
+                    showSection('home');
+                }).catch(err => {
+                    alert("שגיאה בייבוא: " + err.message);
+                });
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        // --- דוחות ---
+        function renderReportsTable() {
+            const tbody = document.querySelector('#reports-table tbody');
+            tbody.innerHTML = '';
+
+            const nameFilter = document.getElementById('filter-name').value.toLowerCase();
+            const classFilter = document.getElementById('filter-class').value;
+            const dateFilter = document.getElementById('filter-date').value;
+
+            const filtered = reportsData.filter(r => {
+                const matchName = r.studentName.toLowerCase().includes(nameFilter);
+                const matchClass = classFilter === "" || r.class === classFilter;
+                // ב-RTDB נצטרך לעבוד עם פורמט ה-ISO
+                const matchDate = dateFilter === "" || r.timestamp.startsWith(dateFilter); 
+                return matchName && matchClass && matchDate;
+            });
+
+            filtered.forEach(r => {
+                const dateObj = new Date(r.timestamp);
+                const tr = document.createElement('tr');
+                tr.innerHTML = `
+                    <td>${dateObj.toLocaleDateString('he-IL')} ${dateObj.toLocaleTimeString('he-IL', {hour:'2-digit', minute:'2-digit'})}</td>
+                    <td>${r.studentName}</td>
+                    <td>${r.class}</td>
+                    <td style="color: ${r.isSuspension ? 'red' : 'inherit'}">${r.type}</td>
+                    <td>${r.countAtTime}</td>
+                    <td><button onclick="reprintReport('${r.id}')" style="cursor:pointer;border:none;background:none;">📄</button></td>
+                `;
+                tbody.appendChild(tr);
+            });
+        }
+
+        function reprintReport(reportId) {
+            const report = reportsData.find(r => r.id === reportId);
+            // יצירת אובייקט מדמה תלמיד לצורך פונקציית ה-PDF
+            const mockStudent = { 
+                firstName: report.studentName.split(' ')[0], 
+                lastName: report.studentName.split(' ').slice(1).join(' '), 
+                class: report.class 
+            };
+            generatePDF(mockStudent, report.countAtTime, report.isSuspension);
+        }
+
+        function updateClassFilter() {
+            const select = document.getElementById('filter-class');
+            const classes = [...new Set(studentsData.map(s => s.class))].sort();
+            select.innerHTML = '<option value="">כל הכיתות</option>';
+            classes.forEach(c => {
+                const opt = document.createElement('option');
+                opt.value = c;
+                opt.innerText = c;
+                select.appendChild(opt);
+            });
+        }
+
+        // --- כללי ---
+        function showSection(id) {
+            document.querySelectorAll('.section').forEach(s => s.classList.remove('active'));
+            document.getElementById(id + '-section').classList.add('active');
+            
+            // שימוש באירוע שנוצר
+            if (event.target.classList.contains('nav-btn')) {
+                document.querySelectorAll('.nav-btn').forEach(b => b.classList.remove('active'));
+                event.target.classList.add('active');
+            }
+        }
+
+        function toggleDarkMode() {
+            document.body.classList.toggle('dark-mode');
+            localStorage.setItem('darkMode', document.body.classList.contains('dark-mode'));
+        }
+
+        function showToast(msg, type = 'info') {
+            const t = document.getElementById('toast');
+            t.className = `toast show ${type}`;
+            t.innerText = msg;
+            t.style.backgroundColor = type === 'error' ? 'var(--danger)' : '#333';
+            setTimeout(() => t.classList.remove('show'), 3000);
+        }
+
+        // התחלה
+        window.addEventListener('DOMContentLoaded', initApp);
+
+    </script>
+</body>
+</html>
+
